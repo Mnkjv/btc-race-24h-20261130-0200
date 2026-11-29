@@ -54,6 +54,8 @@ class Strategy:
         self.closes = []        # closes in USD, arrival order
         self.ema_fast = None    # current EMA(FAST_N)
         self.ema_slow = None    # current EMA(SLOW_N)
+        self.prev_ema_fast = None  # EMA(FAST_N) one bar ago (for the cross)
+        self.prev_ema_slow = None  # EMA(SLOW_N) one bar ago (for the cross)
         self.ema_slow_hist = [] # EMA(SLOW_N) history for the slope gate
         self.entry_price = 0.0
         self.peak_since_entry = 0.0
@@ -67,6 +69,11 @@ class Strategy:
         self.closes.append(close)
         kf = 2.0 / (FAST_N + 1)
         ks = 2.0 / (SLOW_N + 1)
+        # Keep the previous bar's EMAs: the cross is judged on the step
+        # from the previous bar to this one, and recomputing them from
+        # the whole history on every bar is O(n) work for the same numbers.
+        self.prev_ema_fast = self.ema_fast
+        self.prev_ema_slow = self.ema_slow
         if self.ema_fast is None:
             self.ema_fast = close
             self.ema_slow = close
@@ -121,10 +128,12 @@ class Strategy:
                 ref = self.ema_slow_hist[-min(SLOPE_LOOKBACK, len(self.ema_slow_hist)) - 1] \
                     if len(self.ema_slow_hist) > SLOPE_LOOKBACK else self.ema_slow_hist[0]
                 slope_bps = (self.ema_slow - ref) / ref * 10000 if ref else 0
-                prev_fast = self._ema_fast_prev()
-                prev_slow = self.ema_slow_hist[-2] if len(self.ema_slow_hist) >= 2 else self.ema_slow
+                prev_fast = self.prev_ema_fast
+                prev_slow = self.prev_ema_slow
                 if (
-                    self.ema_fast > self.ema_slow
+                    prev_fast is not None
+                    and prev_slow is not None
+                    and self.ema_fast > self.ema_slow
                     and prev_fast <= prev_slow
                     and close > self.ema_slow
                     and slope_bps >= SLOPE_BPS
@@ -143,16 +152,6 @@ class Strategy:
         ):
             return self._sell(state, qty)
         return []
-
-    def _ema_fast_prev(self):
-        # EMA(FAST_N) one bar ago, recomputed from the stored closes.
-        if len(self.closes) < 2:
-            return self.ema_fast
-        kf = 2.0 / (FAST_N + 1)
-        ema = self.closes[0]
-        for c in self.closes[1:-1]:
-            ema = ema + kf * (c - ema)
-        return ema
 
     def _buy(self, state, equity):
         notional = min(state.cash, state.weight_room(SYMBOL), equity * SIZE_BPS // 10000)
